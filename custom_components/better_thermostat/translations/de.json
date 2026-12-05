@@ -93,6 +93,7 @@
       "trv_no_target_temperature": "{trv} nimmt keine Zieltemperatur an. Bitte wähle ein Thermostat, das eine annimmt.",
       "cooler_is_better_thermostat": "{cooler} ist ein Better Thermostat. Bitte wähle stattdessen ein reales Kühlgerät.",
       "cooler_no_target_temperature": "{cooler} nimmt keine Zieltemperatur an. Bitte wähle ein Kühlgerät, das eine annimmt.",
+      "adaptive_pi_requires_direct_room": "Dieser Regler benötigt genau einen Heizkörper mit direkter Ventilsteuerung.",
       "slow_requires_direct_room": "Die langsame Kalibrierung benötigt direkte Ventilsteuerung und den langsamen Modus an allen Heizkörpern dieses Raums."
     },
     "abort": {
@@ -189,6 +190,7 @@
       "trv_no_target_temperature": "{trv} nimmt keine Zieltemperatur an. Bitte wähle ein Thermostat, das eine annimmt.",
       "cooler_is_better_thermostat": "{cooler} ist ein Better Thermostat. Bitte wähle stattdessen ein reales Kühlgerät.",
       "cooler_no_target_temperature": "{cooler} nimmt keine Zieltemperatur an. Bitte wähle ein Kühlgerät, das eine annimmt.",
+      "adaptive_pi_requires_direct_room": "Dieser Regler benötigt genau einen Heizkörper mit direkter Ventilsteuerung.",
       "slow_requires_direct_room": "Die langsame Kalibrierung benötigt direkte Ventilsteuerung und den langsamen Modus an allen Heizkörpern dieses Raums."
     }
   },
@@ -375,6 +377,7 @@
         "tpi_calibration": "TPI-Regler",
         "pid_calibration": "PID-Regler",
         "no_calibration": "Keine Kalibrierung",
+        "adaptive_pi": "Adaptiver PI-Raumregler (experimentell)",
         "slow_calibration": "Langsame Ventilkalibrierung (experimentell)"
       }
     },

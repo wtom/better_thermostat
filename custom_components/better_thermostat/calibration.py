@@ -19,6 +19,7 @@ from custom_components.better_thermostat.model_fixes.model_quirks import (
     local_calibration_shifts_setpoint,
 )
 from custom_components.better_thermostat.utils.advanced_flags import advanced_flag
+from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
 from custom_components.better_thermostat.utils.calibration.mpc import (
     MpcInput,
     MpcOutput,
@@ -1223,6 +1224,63 @@ def _compute_pid_balance(
     return percent, supports_valve
 
 
+def _compute_adaptive_pi_balance(
+    self: BetterThermostat, entity_id: str
+) -> tuple[float | None, bool]:
+    """Publish a bounded demand to the shared direct-valve writer."""
+    trv = self.real_trvs[entity_id]
+    trv.calibration_balance = None
+    if trv.adaptive_pi is None:
+        trv.adaptive_pi = AdaptivePI()
+    loop = trv.adaptive_pi
+    target, room = self.heat_target_temperature, effective_room_temperature(self)
+    if (
+        len(self.real_trvs) != 1
+        or not _supports_direct_valve_control(self, entity_id)
+        or self.bt_hvac_mode != HVACMode.HEAT
+        or self.contact_open
+        or self.kernel_state.control_mode.mode != ControlMode.OPTIMAL
+        or target is None
+        or room is None
+        or not math.isfinite(room)
+        or not math.isfinite(target)
+    ):
+        loop.interrupt()
+        return None, False
+    cap = _get_trv_max_opening(self, entity_id)
+    feedback = trv.valve_position
+    if trv.valve_position_entity and trv.valve_position_writable:
+        reported = self.hass.states.get(trv.valve_position_entity)
+        feedback = (
+            convert_to_float(reported.state, self.device_name, "adaptive_pi")
+            if reported is not None
+            else None
+        )
+    if feedback is not None and not 0 <= feedback <= 100:
+        feedback = None
+    if not _mpc_v2_heating_flow_available(self) or (
+        self.mpc_v2_supply_sensor_entity_id is not None
+        and _get_mpc_v2_supply_temperature(self) is None
+    ):
+        percent = 0 if room > target else min(math.floor(cap), round(feedback or 0))
+        loop.interrupt()
+        reason = "heat_unavailable"
+    else:
+        percent = loop.step(self.clock.monotonic(), target, room, feedback, cap)
+        reason = "regulating"
+    trv.calibration_balance = {
+        "valve_percent": percent,
+        "apply_valve": True,
+        "debug": {
+            "mode": "adaptive_pi",
+            "reason": reason,
+            "kp": loop.kp,
+            "holding": loop.holding,
+        },
+    }
+    return percent, True
+
+
 def _compute_slow_balance(
     self: BetterThermostat, entity_id: str
 ) -> tuple[float | None, bool]:
@@ -1325,6 +1383,7 @@ BALANCE_STRATEGIES = build_strategy_registry(
     _compute_tpi_balance,
     _compute_pid_balance,
     _compute_slow_balance,
+    _compute_adaptive_pi_balance,
 )
 
 
@@ -1378,6 +1437,11 @@ MODE_TRAITS: dict[CalibrationMode, ModeTraits] = {
     ),
     CalibrationMode.MPC_CALIBRATION: ModeTraits(
         balance=BALANCE_STRATEGIES[CalibrationMode.MPC_CALIBRATION],
+        skip_post_adjustments=True,
+    ),
+    CalibrationMode.ADAPTIVE_PI: ModeTraits(
+        balance=BALANCE_STRATEGIES[CalibrationMode.ADAPTIVE_PI],
+        uses_tolerance_band=False,
         skip_post_adjustments=True,
     ),
     CalibrationMode.SLOW_CALIBRATION: ModeTraits(

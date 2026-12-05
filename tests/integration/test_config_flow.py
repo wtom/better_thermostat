@@ -1232,7 +1232,16 @@ async def test_each_thermostat_of_a_room_gets_its_own_advanced_step(hass):
 
 
 @pytest.mark.parametrize("flow_kind", ["create", "options"])
-async def test_slow_mode_requires_writable_direct_valve_output(hass, flow_kind):
+@pytest.mark.parametrize(
+    "mode, error",
+    [
+        (CalibrationMode.SLOW_CALIBRATION, "slow_requires_direct_room"),
+        (CalibrationMode.ADAPTIVE_PI, "adaptive_pi_requires_direct_room"),
+    ],
+)
+async def test_experimental_mode_requires_writable_direct_valve_output(
+    hass, flow_kind, mode, error
+):
     """A slow experiment cannot silently become setpoint calibration."""
     set_room_sensor(hass, 19.0)
     (trv,) = await build_devices(hass, GENERIC_HEAT_TRV)
@@ -1249,9 +1258,9 @@ async def test_slow_mode_requires_writable_direct_valve_output(hass, flow_kind):
     form = await flow.async_configure(
         form["flow_id"],
         {
-            CONF_CALIBRATION_MODE: CalibrationMode.SLOW_CALIBRATION,
+            CONF_CALIBRATION_MODE: mode,
             CONF_CALIBRATION: CalibrationOutput.TARGET_TEMP_BASED,
         },
     )
     assert form["step_id"] == "advanced"
-    assert form["errors"] == {"base": "slow_requires_direct_room"}
+    assert form["errors"] == {"base": error}

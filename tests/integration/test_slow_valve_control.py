@@ -1,5 +1,6 @@
 """The experimental slow mode must reach real adapter writes and obey OFF."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
 from homeassistant.components.climate import HVACMode
@@ -122,3 +123,34 @@ async def test_slow_learning_survives_store_flush_and_entry_reload(
     assert restored.export_state() == learned
     assert restored._start is None
     assert restored._recovery is None
+
+
+@pytest.mark.parametrize(
+    "fake_trv", [replace(SLOW_VALVE_TRV, calibration_mode="adaptive_pi")], indirect=True
+)
+async def test_adaptive_pi_drives_shared_valve_and_obeys_off(hass, fake_trv):
+    """The new selector must generate a real adapter write, not just diagnostics."""
+    set_room_sensor(hass, 19.0)
+    entry = make_entry(fake_trv.profile)
+    await setup_entry(hass, entry)
+    bt = await wait_for_startup(hass, entry)
+    valve = fake_trv.valve_number
+    with patch(WRITE_BUDGET, 0.0):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": BT_ENTITY, "temperature": 22},
+            blocking=True,
+        )
+        request_control_cycle(bt)
+        assert await wait_for(
+            hass, lambda: valve.set_value_calls and valve.set_value_calls[-1] > 0
+        )
+        assert bt.real_trvs[fake_trv.entity_id].adaptive_pi is not None
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": BT_ENTITY, "hvac_mode": HVACMode.OFF},
+            blocking=True,
+        )
+        assert await wait_for(hass, lambda: valve.set_value_calls[-1] == 0)

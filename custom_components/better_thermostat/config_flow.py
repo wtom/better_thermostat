@@ -176,6 +176,7 @@ _CALIBRATION_MODE_CHOICES: tuple[CalibrationMode, ...] = (
     CalibrationMode.DEFAULT,
     CalibrationMode.MPC_CALIBRATION,
     CalibrationMode.MPC_V2_CALIBRATION,
+    CalibrationMode.ADAPTIVE_PI,
     CalibrationMode.SLOW_CALIBRATION,
     CalibrationMode.AGGRESSIVE_CALIBRATION,
     CalibrationMode.TPI_CALIBRATION,
@@ -1374,7 +1375,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             slow = (
                 advanced_data[CONF_CALIBRATION_MODE] == CalibrationMode.SLOW_CALIBRATION
             )
-            invalid_output = slow and (
+            adaptive = (
+                advanced_data[CONF_CALIBRATION_MODE] == CalibrationMode.ADAPTIVE_PI
+            )
+            invalid_output = (slow or adaptive) and (
                 advanced_data[CONF_CALIBRATION] != CalibrationOutput.DIRECT_VALVE_BASED
                 or not ctx.info.get("support_valve", False)
             )
@@ -1389,7 +1393,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 and CalibrationMode.SLOW_CALIBRATION in modes
                 and any(mode != CalibrationMode.SLOW_CALIBRATION for mode in modes)
             )
-            if invalid_output or mixed_room:
+            if (
+                invalid_output
+                or mixed_room
+                or (CalibrationMode.ADAPTIVE_PI in modes and len(modes) != 1)
+            ):
                 return self.async_show_form(
                     step_id="advanced",
                     data_schema=vol.Schema(
@@ -1402,7 +1410,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             support_offset=ctx.info.get("support_offset", False),
                         )
                     ),
-                    errors={"base": "slow_requires_direct_room"},
+                    errors={
+                        "base": "adaptive_pi_requires_direct_room"
+                        if CalibrationMode.ADAPTIVE_PI in modes
+                        else "slow_requires_direct_room"
+                    },
                     description_placeholders={
                         "trv": ctx.entity_id or "-",
                         "docs_url": CONFIG_WALKTHROUGH_URL,
@@ -1595,7 +1607,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             slow = (
                 advanced_data[CONF_CALIBRATION_MODE] == CalibrationMode.SLOW_CALIBRATION
             )
-            invalid_output = slow and (
+            adaptive = (
+                advanced_data[CONF_CALIBRATION_MODE] == CalibrationMode.ADAPTIVE_PI
+            )
+            invalid_output = (slow or adaptive) and (
                 advanced_data[CONF_CALIBRATION] != CalibrationOutput.DIRECT_VALVE_BASED
                 or not ctx.info.get("support_valve", False)
             )
@@ -1610,7 +1625,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 and CalibrationMode.SLOW_CALIBRATION in modes
                 and any(mode != CalibrationMode.SLOW_CALIBRATION for mode in modes)
             )
-            if invalid_output or mixed_room:
+            if (
+                invalid_output
+                or mixed_room
+                or (CalibrationMode.ADAPTIVE_PI in modes and len(modes) != 1)
+            ):
                 return self.async_show_form(
                     step_id="advanced",
                     data_schema=vol.Schema(
@@ -1623,7 +1642,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                             support_offset=ctx.info.get("support_offset", False),
                         )
                     ),
-                    errors={"base": "slow_requires_direct_room"},
+                    errors={
+                        "base": "adaptive_pi_requires_direct_room"
+                        if CalibrationMode.ADAPTIVE_PI in modes
+                        else "slow_requires_direct_room"
+                    },
                     description_placeholders={
                         "trv": ctx.entity_id or "-",
                         "docs_url": CONFIG_WALKTHROUGH_URL,
