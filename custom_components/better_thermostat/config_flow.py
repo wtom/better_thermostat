@@ -1385,7 +1385,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             modes = [
                 advanced_data[CONF_CALIBRATION_MODE]
                 if index == self.i
-                else configured_calibration_mode(item.stored_advanced())
+                else configured_calibration_mode(item.advanced or item.stored_advanced())
                 for index, item in enumerate(self.trv_bundle)
             ]
             mixed_room = (
@@ -1621,7 +1621,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             modes = [
                 advanced_data[CONF_CALIBRATION_MODE]
                 if index == self.i
-                else configured_calibration_mode(item.stored_advanced())
+                else configured_calibration_mode(item.advanced or item.stored_advanced())
                 for index, item in enumerate(self.trv_bundle)
             ]
             mixed_room = (
