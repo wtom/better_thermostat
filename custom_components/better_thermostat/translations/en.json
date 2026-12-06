@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Heating Power"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Holding opening"
+      },
       "heat_loss": {
         "name": "Heat Loss"
       },

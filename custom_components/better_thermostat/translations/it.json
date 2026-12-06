@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Potenza di riscaldamento"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Apertura di mantenimento"
+      },
       "heat_loss": {
         "name": "Perdita di calore"
       },

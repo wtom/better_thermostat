@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Ισχύς θέρμανσης"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Άνοιγμα διατήρησης"
+      },
       "heat_loss": {
         "name": "Απώλεια θερμότητας"
       },

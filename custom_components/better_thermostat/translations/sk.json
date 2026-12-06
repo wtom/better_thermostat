@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Vykurovací výkon"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Udržiavacie otvorenie"
+      },
       "heat_loss": {
         "name": "Tepelná strata"
       },

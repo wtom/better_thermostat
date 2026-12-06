@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Varmeydelse"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Holdeåbning"
+      },
       "heat_loss": {
         "name": "Varmetab"
       },

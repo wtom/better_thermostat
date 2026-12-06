@@ -56,6 +56,7 @@ from custom_components.better_thermostat.sensor import (
     async_setup_entry,
 )
 from custom_components.better_thermostat.trv import Trv
+from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
 from custom_components.better_thermostat.utils.const import (
     CONF_CALIBRATION_MODE,
     DEFAULT_CALIBRATION_MODE,
@@ -817,6 +818,34 @@ class TestGetActiveAlgorithms:
 
 class TestSetupAlgorithmSensors:
     """Tests for _setup_algorithm_sensors."""
+
+    @pytest.mark.asyncio
+    async def test_adaptive_pi_reports_one_pair_for_the_room(self):
+        trvs = _trvs_in_modes(CalibrationMode.ADAPTIVE_PI, CalibrationMode.ADAPTIVE_PI)
+        bt = _make_bt_climate(real_trvs=trvs, heat_target_temperature=20.6)
+        with patch(
+            "custom_components.better_thermostat.sensor.async_get_entity_registry",
+            return_value=_make_entity_registry(),
+        ):
+            kp, holding = await _setup_algorithm_sensors(MagicMock(), _make_entry(), bt)
+        assert _unique_ids([kp, holding]) == [
+            "test_bt_123_adaptive_pi_kp",
+            "test_bt_123_adaptive_pi_holding",
+        ]
+        assert isinstance(kp, _BtSimpleAttributeSensor)
+        assert isinstance(holding, _BtSimpleAttributeSensor)
+        trvs["trv_1"].adaptive_pi = AdaptivePI(
+            target=20.5, holding=12.34, kp=31, holding_by_target={19.0: 0}
+        )
+        for sensor in (kp, holding):
+            sensor._update_state()
+        assert (kp.native_value, holding.native_value) == (31, 12.34)
+        bt.heat_target_temperature = 19.1
+        holding._update_state()
+        assert holding.native_value == 0
+        bt.heat_target_temperature = 21
+        holding._update_state()
+        assert holding.native_value is None
 
     @pytest.mark.asyncio
     async def test_mpc_creates_four_sensors(self):

@@ -527,6 +527,12 @@
       "heating_power": {
         "name": "Isıtma gücü"
       },
+      "adaptive_pi_kp": {
+        "name": "Adaptive PI · Kp"
+      },
+      "adaptive_pi_holding": {
+        "name": "Adaptive PI · Koruma açıklığı"
+      },
       "heat_loss": {
         "name": "Isı kaybı"
       },
