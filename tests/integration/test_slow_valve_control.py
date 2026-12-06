@@ -185,8 +185,9 @@ async def test_group_pi_writes_both_and_window_closes_both(hass):
 
         def both(opened):
             return all(
-                d.valve_number.set_value_calls
-                and (d.valve_number.set_value_calls[-1] > 0) == opened
+                (valve := d.valve_number) is not None
+                and bool(valve.set_value_calls)
+                and (valve.set_value_calls[-1] > 0) == opened
                 for d in devices
             )
 
