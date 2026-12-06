@@ -1,12 +1,12 @@
 """Experimental single-radiator adaptive PI, independent of PID/MPC state."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 
 @dataclass
 class AdaptivePI:
-    """Volatile room-specific holding demand and proportional sensitivity."""
+    """Room-specific holding demand and proportional sensitivity."""
 
     holding: float = 0.0
     kp: float = 32.0
@@ -14,6 +14,39 @@ class AdaptivePI:
     target: float | None = None
     output: int | None = None
     side: int = 0
+    holding_by_target: dict[float, float] = field(default_factory=dict)
+
+    def learned_state(self) -> dict[str, object]:
+        """Snapshot durable parameters, never an in-flight command."""
+        buckets = self.holding_by_target.copy()
+        if self.target is not None:
+            buckets[round(self.target * 2) / 2] = self.holding
+        return {"kp": self.kp, "holding": {str(k): v for k, v in buckets.items()}}
+
+    @classmethod
+    def from_learned_state(cls, data: object) -> AdaptivePI:
+        """Start a fresh control interval with validated learned parameters."""
+        loop = cls()
+        if not isinstance(data, dict):
+            return loop
+        kp = data.get("kp")
+        if isinstance(kp, (int, float)) and 12 <= kp <= 48:
+            loop.kp = kp
+        buckets = data.get("holding")
+        if isinstance(buckets, dict):
+            for key, value in buckets.items():
+                try:
+                    target = float(key)
+                except ValueError, TypeError, OverflowError:
+                    continue
+                if (
+                    -100 <= target <= 100
+                    and (target * 2).is_integer()
+                    and type(value) in (float, int)
+                    and 0 <= value <= 100
+                ):
+                    loop.holding_by_target[target] = value
+        return loop
 
     def interrupt(self) -> None:
         """Do not attribute interrupted intervals to the last command."""
@@ -36,8 +69,13 @@ class AdaptivePI:
         side = 1 if error > 0.15 else -1 if error < -0.15 else 0
         if not continuous or not matched:
             self.side = 0
-        if self.target is None and feedback is not None:
-            self.holding = feedback
+        if self.target is not None and target != self.target:
+            self.holding_by_target[round(self.target * 2) / 2] = self.holding
+            self.holding = self.holding_by_target.get(round(target * 2) / 2, 0.0)
+        if self.target is None:
+            self.holding = self.holding_by_target.get(
+                round(target * 2) / 2, feedback or 0.0
+            )
         self.holding = min(cap, self.holding)
         if continuous and matched and dt > 0:
             # Back off sensitivity after crossing the target by a real margin;

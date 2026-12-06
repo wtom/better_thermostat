@@ -109,6 +109,7 @@ demand moves by 8 percentage points per K-hour; saturation prevents windup.
 With matching valve feedback, crossing the target beyond a ±0.15 K band reduces
 proportional gain; a sustained deficit above 0.5 K increases it slowly. Gains
 stay between 12 and 48 points/K. These are experimental engineering choices.
-Learning is local to the loaded radiator, not persisted across restarts. A
+Home Assistant restores the radiator’s proportional gain and holding openings
+per 0.5 °C target bucket, but never its previous command or elapsed interval. A
 reported valve opening does not measure water flow. Compare room-temperature
 recovery and overshoot in offline trials before any deployment.

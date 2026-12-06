@@ -40,3 +40,48 @@ def test_fractional_cap_and_no_windup(room, expected):
     for now in range(0, 7200, 300):
         assert loop.step(now, 21, room, loop.output, 15.9) == expected
         assert loop.holding == 0
+
+
+def test_holding_is_recalled_only_for_its_setpoint():
+    loop = AdaptivePI()
+    loop.step(0, 19, 19, 12, 100)
+    assert loop.step(300, 20.8, 20.8, 12, 100) == 0
+    loop.step(600, 20.8, 20, 0, 100)
+    warm_holding = loop.holding
+    assert 0 < warm_holding < 12
+    assert loop.step(900, 19, 19, loop.output, 100) == 12
+    loop.interrupt()
+    loop.step(1200, 20.8, 20.8, None, 100)
+    assert loop.holding == warm_holding
+
+
+def test_half_degree_buckets_keep_exact_control_target():
+    loop = AdaptivePI()
+    loop.step(0, 20.6, 20.6, 12, 100)
+    assert loop.step(300, 20.4, 20.3, 12, 100) == 15
+    assert loop.holding == 12
+    assert loop.step(600, 20.8, 20.8, 15, 100) == 0
+    assert loop.step(900, 20.5, 20.5, 0, 100) == 12
+
+
+def test_restart_recalls_active_and_inactive_buckets_without_command():
+    loop = AdaptivePI(kp=27)
+    loop.step(0, 19, 19, 12, 100)
+    loop.step(300, 20.8, 20, 12, 100)
+    loop.step(600, 20.8, 20, loop.output, 100)
+    restored = AdaptivePI.from_learned_state(loop.learned_state())
+    assert restored.kp == loop.kp and restored.output is restored.last_time is None
+    restored.step(900, 20.9, 20.9, 90, 100)
+    assert restored.holding == loop.holding
+    assert restored.step(1200, 19, 19, 0, 100) == 12
+
+
+def test_bad_stored_data_is_ignored():
+    assert AdaptivePI.from_learned_state(None) == AdaptivePI()
+    assert AdaptivePI.from_learned_state({"kp": 100}) == AdaptivePI()
+    assert (
+        AdaptivePI.from_learned_state(
+            {"holding": {"bad": 2, "19.2": 1, "19": False, "20": 101}}
+        )
+        == AdaptivePI()
+    )
