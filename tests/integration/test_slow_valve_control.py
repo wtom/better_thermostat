@@ -12,14 +12,16 @@ from custom_components.better_thermostat.utils.scheduler import request_control_
 
 from .conftest import (
     BT_ENTITY,
+    WINDOW_ID,
     WRITE_BUDGET,
+    build_devices,
     make_entry,
     set_room_sensor,
     setup_entry,
     wait_for,
     wait_for_startup,
 )
-from .device_profiles import SLOW_VALVE_TRV
+from .device_profiles import SLOW_VALVE_TRV, GroupScenario
 
 
 @pytest.mark.parametrize("fake_trv", [SLOW_VALVE_TRV], indirect=True)
@@ -154,3 +156,40 @@ async def test_adaptive_pi_drives_shared_valve_and_obeys_off(hass, fake_trv):
             blocking=True,
         )
         assert await wait_for(hass, lambda: valve.set_value_calls[-1] == 0)
+
+
+async def test_group_pi_writes_both_and_window_closes_both(hass):
+    profiles = tuple(
+        replace(
+            SLOW_VALVE_TRV,
+            name=name,
+            entity_id=f"climate.{name}",
+            calibration_mode="adaptive_pi",
+        )
+        for name in ("left", "right")
+    )
+    devices = await build_devices(hass, *profiles)
+    set_room_sensor(hass, 19.0)
+    hass.states.async_set(WINDOW_ID, "off")
+    entry = make_entry(GroupScenario("pair", profiles), with_window=True)
+    await setup_entry(hass, entry)
+    bt = await wait_for_startup(hass, entry)
+    with patch(WRITE_BUDGET, 0.0):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": BT_ENTITY, "temperature": 22},
+            blocking=True,
+        )
+        request_control_cycle(bt)
+
+        def both(opened):
+            return all(
+                d.valve_number.set_value_calls
+                and (d.valve_number.set_value_calls[-1] > 0) == opened
+                for d in devices
+            )
+
+        assert await wait_for(hass, lambda: both(True))
+        hass.states.async_set(WINDOW_ID, "on")
+        assert await wait_for(hass, lambda: both(False))

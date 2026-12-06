@@ -85,3 +85,32 @@ def test_bad_stored_data_is_ignored():
         )
         == AdaptivePI()
     )
+
+
+def test_group_uses_one_pi_and_requires_individual_feedback():
+    loop = AdaptivePI()
+
+    def cycle(now, reported, temps=(20.0, 22.0), room=20.0, cap=100):
+        return [
+            loop.group_step(
+                k,
+                now + i,
+                20.0,
+                room,
+                dict(zip("ab", reported, strict=True)),
+                dict(zip("ab", temps, strict=True)),
+                cap,
+            )
+            for i, k in enumerate("ab")
+        ]
+
+    assert cycle(0, (25, 25)) == [27, 23]
+    assert loop.last_time == 0
+    assert cycle(300, (23, 27), room=19.9) == [30, 26]
+    assert loop.holding == 25
+    cycle(600, (30, 26), room=19.9)
+    assert loop.holding > 25
+    assert cycle(900, (30, 26), temps=(None, 21), room=18, cap=40) == [40, 40]
+    loop.interrupt()
+    assert not loop.group_plan
+    assert cycle(1200, (40, 40), room=23) == [0, 0]

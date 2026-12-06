@@ -1,4 +1,4 @@
-"""Experimental single-radiator adaptive PI, independent of PID/MPC state."""
+"""Experimental adaptive PI, independent of PID/MPC state."""
 
 from dataclasses import dataclass, field
 import math
@@ -15,6 +15,62 @@ class AdaptivePI:
     output: int | None = None
     side: int = 0
     holding_by_target: dict[float, float] = field(default_factory=dict)
+
+    group_plan: dict[str, int] = field(default_factory=dict)
+    group_pending: set[str] = field(default_factory=set)
+    group_context: tuple[float, float, float] | None = None
+
+    def group_step(
+        self,
+        eid: str,
+        now: float,
+        target: float,
+        room: float,
+        feedback: dict[str, float | None],
+        temperatures: dict[str, float | None],
+        cap: float,
+    ) -> int:
+        """One room PI update per dispatch; verify every previous valve individually."""
+        cap = math.floor(cap)
+        context = (target, room, cap)
+        if not (
+            eid in self.group_pending
+            and self.group_context == context
+            and self.last_time is not None
+            and 0 <= now - self.last_time < 30
+        ):
+            confirmed = all(
+                v is not None
+                and k in self.group_plan
+                and abs(v - self.group_plan[k]) <= 1
+                for k, v in feedback.items()
+            )
+            observed = self.output if confirmed else None
+            if self.target is None and all(v is not None for v in feedback.values()):
+                observed = sum(v for v in feedback.values() if v is not None) / len(
+                    feedback
+                )
+            base = self.step(now, target, room, observed, cap)
+            plan = dict.fromkeys(feedback, base)
+            temps = {
+                k: v
+                for k, v in temperatures.items()
+                if v is not None and math.isfinite(v)
+            }
+            if len(temps) == len(plan) and 0 < base < cap:
+                mean = sum(temps.values()) / len(temps)
+                spread = max(abs(v - mean) for v in temps.values())
+                # Ignore small differences. Limit redistribution to +/-3 points.
+                if spread >= 0.5:
+                    gain = min(2.0, min(3, base, cap - base) / spread)
+                    plan = {
+                        k: round(base + (mean - v) * gain) for k, v in temps.items()
+                    }
+            self.group_plan = plan
+            self.group_pending = set(plan)
+            self.group_context = context
+        self.group_pending.discard(eid)
+        return self.group_plan[eid]
 
     def learned_state(self) -> dict[str, object]:
         """Snapshot durable parameters, never an in-flight command."""
@@ -50,6 +106,8 @@ class AdaptivePI:
 
     def interrupt(self) -> None:
         """Do not attribute interrupted intervals to the last command."""
+        self.group_pending.clear()
+        self.group_plan.clear()
         self.last_time = self.output = None
         self.side = 0
 

@@ -101,7 +101,7 @@ and after.
 
 ### Adaptive room PI (experimental, opt-in)
 
-An independent temperature-based controller for one writable direct-valve radiator.
+An independent temperature-based controller for rooms with writable direct valves on every radiator. A group uses one PI and learns only when all previous valve commands have matching feedback. Fresh group commands use the same baseline with a bounded local-temperature correction (up to ±3 points); missing temperatures give uniform commands.
 It is inspired by the public eQ-3 description of adaptive proportional/integral
 control, not reconstructed firmware or a certified hydraulic balancing procedure.
 The proportional term starts at 32 percentage points/K. The integral holding

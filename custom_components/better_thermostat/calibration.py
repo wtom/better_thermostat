@@ -1224,19 +1224,40 @@ def _compute_pid_balance(
     return percent, supports_valve
 
 
+def _pi_feedback(self: BetterThermostat, trv: Trv) -> float | None:
+    feedback = trv.valve_position
+    if trv.valve_position_entity and trv.valve_position_writable:
+        reported = self.hass.states.get(trv.valve_position_entity)
+        feedback = (
+            convert_to_float(reported.state, self.device_name, "adaptive_pi")
+            if reported is not None
+            else None
+        )
+    return feedback if feedback is not None and 0 <= feedback <= 100 else None
+
+
 def _compute_adaptive_pi_balance(
     self: BetterThermostat, entity_id: str
 ) -> tuple[float | None, bool]:
     """Publish a bounded demand to the shared direct-valve writer."""
     trv = self.real_trvs[entity_id]
     trv.calibration_balance = None
-    if trv.adaptive_pi is None:
-        trv.adaptive_pi = AdaptivePI()
-    loop = trv.adaptive_pi
+    group = len(self.real_trvs) > 1
+    owner = self.real_trvs[min(self.real_trvs)] if group else trv
+    if owner.adaptive_pi is None:
+        owner.adaptive_pi = AdaptivePI()
+    loop = owner.adaptive_pi
     target, room = self.heat_target_temperature, effective_room_temperature(self)
     if (
-        len(self.real_trvs) != 1
-        or not _supports_direct_valve_control(self, entity_id)
+        not all(
+            _supports_direct_valve_control(self, eid)
+            and (
+                not group
+                or configured_calibration_mode(item.advanced)
+                == CalibrationMode.ADAPTIVE_PI
+            )
+            for eid, item in self.real_trvs.items()
+        )
         or self.bt_hvac_mode != HVACMode.HEAT
         or self.contact_open
         or self.kernel_state.control_mode.mode != ControlMode.OPTIMAL
@@ -1248,16 +1269,7 @@ def _compute_adaptive_pi_balance(
         loop.interrupt()
         return None, False
     cap = _get_trv_max_opening(self, entity_id)
-    feedback = trv.valve_position
-    if trv.valve_position_entity and trv.valve_position_writable:
-        reported = self.hass.states.get(trv.valve_position_entity)
-        feedback = (
-            convert_to_float(reported.state, self.device_name, "adaptive_pi")
-            if reported is not None
-            else None
-        )
-    if feedback is not None and not 0 <= feedback <= 100:
-        feedback = None
+    feedback = _pi_feedback(self, trv)
     if not _mpc_v2_heating_flow_available(self) or (
         self.mpc_v2_supply_sensor_entity_id is not None
         and _get_mpc_v2_supply_temperature(self) is None
@@ -1265,6 +1277,17 @@ def _compute_adaptive_pi_balance(
         percent = 0 if room > target else min(math.floor(cap), round(feedback or 0))
         loop.interrupt()
         reason = "heat_unavailable"
+    elif group:
+        percent = loop.group_step(
+            entity_id,
+            self.clock.monotonic(),
+            target,
+            room,
+            {eid: _pi_feedback(self, item) for eid, item in self.real_trvs.items()},
+            {eid: item.current_temperature for eid, item in self.real_trvs.items()},
+            min(_get_trv_max_opening(self, eid) for eid in self.real_trvs),
+        )
+        reason = "regulating"
     else:
         percent = loop.step(self.clock.monotonic(), target, room, feedback, cap)
         reason = "regulating"

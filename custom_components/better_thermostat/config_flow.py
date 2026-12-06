@@ -1396,7 +1396,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if (
                 invalid_output
                 or mixed_room
-                or (CalibrationMode.ADAPTIVE_PI in modes and len(modes) != 1)
+                or (
+                    self.i == len(modes) - 1
+                    and CalibrationMode.ADAPTIVE_PI in modes
+                    and len(set(modes)) != 1
+                )
             ):
                 return self.async_show_form(
                     step_id="advanced",
@@ -1628,7 +1632,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             if (
                 invalid_output
                 or mixed_room
-                or (CalibrationMode.ADAPTIVE_PI in modes and len(modes) != 1)
+                or (
+                    self.i == len(modes) - 1
+                    and CalibrationMode.ADAPTIVE_PI in modes
+                    and len(set(modes)) != 1
+                )
             ):
                 return self.async_show_form(
                     step_id="advanced",
