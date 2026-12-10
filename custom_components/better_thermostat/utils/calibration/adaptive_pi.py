@@ -20,6 +20,10 @@ class AdaptivePI:
     group_pending: set[str] = field(default_factory=set)
     group_context: tuple[float, float, float] | None = None
 
+    fast_warm_decay: bool = False
+    warm_since: float | None = None
+    previous_room: float | None = None
+
     def group_step(
         self,
         eid: str,
@@ -106,6 +110,7 @@ class AdaptivePI:
 
     def interrupt(self) -> None:
         """Do not attribute interrupted intervals to the last command."""
+        self.warm_since = self.previous_room = None
         self.group_pending.clear()
         self.group_plan.clear()
         self.last_time = self.output = None
@@ -135,6 +140,24 @@ class AdaptivePI:
                 round(target * 2) / 2, feedback or 0.0
             )
         self.holding = min(cap, self.holding)
+        rate = 8
+        if (
+            self.fast_warm_decay
+            and room >= target + 0.3
+            and continuous
+            and matched
+            and self.previous_room is not None
+            and room >= self.previous_room
+        ):
+            if self.warm_since is None:
+                self.warm_since = now
+            elif (
+                self.last_time is not None and self.last_time - self.warm_since >= 1800
+            ):
+                rate = 16
+        else:
+            self.warm_since = None
+        self.previous_room = room
         if continuous and matched and dt > 0:
             # Back off sensitivity after crossing the target by a real margin;
             # recover it slowly during a sustained, material deficit.
@@ -149,7 +172,9 @@ class AdaptivePI:
                 self.kp = min(48.0, self.kp + dt / 3600)
             raw = self.holding + self.kp * error
             if (error > 0 and raw < cap) or (error < 0 and raw > 0):
-                self.holding = max(0.0, min(cap, self.holding + 8 * error * dt / 3600))
+                self.holding = max(
+                    0.0, min(cap, self.holding + rate * error * dt / 3600)
+                )
         if side and (not continuous or dt > 0):
             self.side = side
         self.last_time = now
