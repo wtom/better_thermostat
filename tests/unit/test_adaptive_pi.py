@@ -114,3 +114,22 @@ def test_group_uses_one_pi_and_requires_individual_feedback():
     loop.interrupt()
     assert not loop.group_plan
     assert cycle(1200, (40, 40), room=23) == [0, 0]
+
+
+def test_optional_fast_decay_requires_sustained_confirmed_noncooling_excess():
+    normal = AdaptivePI()
+    fast = AdaptivePI(fast_warm_decay=True)
+    for now in range(0, 2101, 300):
+        for loop in (normal, fast):
+            loop.step(now, 21, 21.5, 80 if now == 0 else loop.output, 100)
+        assert normal.holding == fast.holding
+    for loop in (normal, fast):
+        loop.step(2400, 21, 21.5, loop.output, 100)
+    assert normal.holding - fast.holding == pytest.approx(1 / 3)
+    fast.step(2700, 21, 21.4, fast.output, 100)
+    assert fast.warm_since is None
+    fast.step(3000, 21, 21.4, fast.output, 100)
+    fast.step(3300, 21, 21.4, None, 100)
+    assert fast.warm_since is None
+    fast.interrupt()
+    assert fast.previous_room is None
