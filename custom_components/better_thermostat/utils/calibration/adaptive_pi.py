@@ -20,7 +20,7 @@ class AdaptivePI:
     group_pending: set[str] = field(default_factory=set)
     group_context: tuple[float, float, float] | None = None
 
-    fast_warm_decay: bool = False
+    fast_warm_decay: bool = True
     warm_since: float | None = None
     previous_room: float | None = None
 

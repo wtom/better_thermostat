@@ -117,8 +117,8 @@ def test_group_uses_one_pi_and_requires_individual_feedback():
 
 
 def test_optional_fast_decay_requires_sustained_confirmed_noncooling_excess():
-    normal = AdaptivePI()
-    fast = AdaptivePI(fast_warm_decay=True)
+    normal = AdaptivePI(fast_warm_decay=False)
+    fast = AdaptivePI()
     for now in range(0, 2101, 300):
         for loop in (normal, fast):
             loop.step(now, 21, 21.5, 80 if now == 0 else loop.output, 100)
