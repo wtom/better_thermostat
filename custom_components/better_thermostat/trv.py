@@ -27,6 +27,7 @@ from custom_components.better_thermostat.model_fixes.types import (
     QuirkScratchpad,
 )
 from custom_components.better_thermostat.utils.advanced_flags import advanced_flag
+from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
 from custom_components.better_thermostat.utils.const import CONF_NO_OFF_SYSTEM_MODE
 from custom_components.better_thermostat.utils.entry_schema import TrvAdvanced
 from custom_components.better_thermostat.utils.helpers import device_offers_mode
@@ -237,6 +238,7 @@ class Trv:
     unreachable_write_channels: dict[str, WriteOutage] = field(default_factory=dict)
 
     # -- Calibration results -----------------------------------------------
+    adaptive_pi: AdaptivePI | None = None
     calibration_balance: CalibrationBalance | None = None
     # Per-TRV calibrator: the protocol adapter the
     # dispatch observes every cycle and actuates through when ready.

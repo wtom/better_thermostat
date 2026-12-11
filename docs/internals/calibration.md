@@ -98,3 +98,18 @@ benchmark, a pure thermal simulation across all controllers and ~37
 scenarios whose output is deterministic and therefore diffable. A
 refactoring of this code is proven by a byte-identical benchmark before
 and after.
+
+### Adaptive room PI (experimental, opt-in)
+
+An independent temperature-based controller for rooms with writable direct valves on every radiator. A group uses one PI and learns only when all previous valve commands have matching feedback. Fresh group commands use the same baseline with a bounded local-temperature correction (up to ±3 points); missing temperatures give uniform commands.
+It is inspired by the public eQ-3 description of adaptive proportional/integral
+control, not reconstructed firmware or a certified hydraulic balancing procedure.
+The proportional term starts at 32 percentage points/K. The integral holding
+demand moves by 8 percentage points per K-hour; saturation prevents windup.
+With matching valve feedback, crossing the target beyond a ±0.15 K band reduces
+proportional gain; a sustained deficit above 0.5 K increases it slowly. Gains
+stay between 12 and 48 points/K. These are experimental engineering choices.
+Home Assistant restores the radiator’s proportional gain and holding openings
+per 0.5 °C target bucket, but never its previous command or elapsed interval. A
+reported valve opening does not measure water flow. Compare room-temperature
+recovery and overshoot in offline trials before any deployment.

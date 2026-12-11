@@ -74,11 +74,13 @@ from .device_profiles import (
     RANGE_ONLY_HEAT_TRV,
     RANGED_AC_COOLER,
     ROOM_AC_COOLER,
+    SLOW_VALVE_TRV,
     SPARE_HEAT_TRV,
     SPARE_TRV_ID,
     TRV_ID,
     ZHA_VALVE_QUIRK_TRV,
     DeviceProfile,
+    GroupScenario,
     OffsetChannel,
     ValveChannel,
 )
@@ -1232,7 +1234,16 @@ async def test_each_thermostat_of_a_room_gets_its_own_advanced_step(hass):
 
 
 @pytest.mark.parametrize("flow_kind", ["create", "options"])
-async def test_slow_mode_requires_writable_direct_valve_output(hass, flow_kind):
+@pytest.mark.parametrize(
+    "mode, error",
+    [
+        (CalibrationMode.SLOW_CALIBRATION, "slow_requires_direct_room"),
+        (CalibrationMode.ADAPTIVE_PI, "adaptive_pi_requires_direct_room"),
+    ],
+)
+async def test_experimental_mode_requires_writable_direct_valve_output(
+    hass, flow_kind, mode, error
+):
     """A slow experiment cannot silently become setpoint calibration."""
     set_room_sensor(hass, 19.0)
     (trv,) = await build_devices(hass, GENERIC_HEAT_TRV)
@@ -1249,9 +1260,40 @@ async def test_slow_mode_requires_writable_direct_valve_output(hass, flow_kind):
     form = await flow.async_configure(
         form["flow_id"],
         {
-            CONF_CALIBRATION_MODE: CalibrationMode.SLOW_CALIBRATION,
+            CONF_CALIBRATION_MODE: mode,
             CONF_CALIBRATION: CalibrationOutput.TARGET_TEMP_BASED,
         },
     )
     assert form["step_id"] == "advanced"
-    assert form["errors"] == {"base": "slow_requires_direct_room"}
+    assert form["errors"] == {"base": error}
+
+
+async def test_options_switch_both_group_heads_from_mpc_to_pi(hass):
+    profiles = tuple(
+        replace(SLOW_VALVE_TRV, entity_id=eid, calibration_mode="mpc_calibration")
+        for eid in (TRV_ID, SPARE_TRV_ID)
+    )
+    set_room_sensor(hass, 20.0)
+    await build_devices(hass, *profiles)
+    entry = make_entry(GroupScenario("pair", profiles))
+    await setup_entry(hass, entry)
+    await wait_for_startup(hass, entry)
+    flow = hass.config_entries.options
+    form = await flow.async_init(entry.entry_id)
+    form = await flow.async_configure(
+        form["flow_id"],
+        _user_step_input(TRV_ID) | {CONF_THERMOSTAT: [TRV_ID, SPARE_TRV_ID]},
+    )
+    for eid in (TRV_ID, SPARE_TRV_ID):
+        assert form["description_placeholders"]["trv"] == eid
+        form = await flow.async_configure(
+            form["flow_id"],
+            {
+                CONF_CALIBRATION_MODE: CalibrationMode.ADAPTIVE_PI,
+                CONF_CALIBRATION: CalibrationOutput.DIRECT_VALVE_BASED,
+            },
+        )
+    assert form["type"] is FlowResultType.CREATE_ENTRY, form
+    assert [
+        t["advanced"][CONF_CALIBRATION_MODE] for t in entry.options[CONF_THERMOSTAT]
+    ] == [CalibrationMode.ADAPTIVE_PI] * 2

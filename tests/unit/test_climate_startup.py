@@ -512,6 +512,7 @@ def owned_task_bt(bt, hass):
     worker is started, leaving the teardown only the spawned work to
     answer for.
     """
+    bt.async_get_last_extra_data.return_value = None
     bt.hass = hass
     bt._control_task = None
     bt._window_task = None

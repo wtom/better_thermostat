@@ -1,0 +1,135 @@
+"""Contract of the independent, feedback-gated PI experiment."""
+
+import pytest
+
+from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
+
+
+def test_holding_learns_only_after_confirmed_intervals():
+    loop = AdaptivePI()
+    assert loop.step(0, 21, 20, 10, 100) == 42
+    loop.step(300, 21, 20, 42, 100)
+    assert loop.holding > 10
+    learned = loop.holding
+    for now, feedback in (
+        (300, loop.output),
+        (600, None),
+        (900, 0),
+        (3600, loop.output),
+    ):
+        loop.step(now, 21, 20, feedback, 100)
+        assert loop.holding == learned
+    loop.interrupt()
+    loop.step(3900, 21, 20, loop.output, 100)
+    assert loop.holding == learned
+
+
+def test_crossing_reduces_gain_but_setpoint_step_does_not():
+    loop = AdaptivePI()
+    loop.step(0, 21, 20, 20, 100)
+    loop.step(300, 21, 21.3, loop.output, 100)
+    assert loop.kp < 32
+    learned = loop.kp
+    loop.step(600, 22, 21.3, loop.output, 100)
+    assert loop.kp == learned
+
+
+@pytest.mark.parametrize("room,expected", [(17, 15), (25, 0)])
+def test_fractional_cap_and_no_windup(room, expected):
+    loop = AdaptivePI()
+    for now in range(0, 7200, 300):
+        assert loop.step(now, 21, room, loop.output, 15.9) == expected
+        assert loop.holding == 0
+
+
+def test_holding_is_recalled_only_for_its_setpoint():
+    loop = AdaptivePI()
+    loop.step(0, 19, 19, 12, 100)
+    assert loop.step(300, 20.8, 20.8, 12, 100) == 0
+    loop.step(600, 20.8, 20, 0, 100)
+    warm_holding = loop.holding
+    assert 0 < warm_holding < 12
+    assert loop.step(900, 19, 19, loop.output, 100) == 12
+    loop.interrupt()
+    loop.step(1200, 20.8, 20.8, None, 100)
+    assert loop.holding == warm_holding
+
+
+def test_half_degree_buckets_keep_exact_control_target():
+    loop = AdaptivePI()
+    loop.step(0, 20.6, 20.6, 12, 100)
+    assert loop.step(300, 20.4, 20.3, 12, 100) == 15
+    assert loop.holding == 12
+    assert loop.step(600, 20.8, 20.8, 15, 100) == 0
+    assert loop.step(900, 20.5, 20.5, 0, 100) == 12
+
+
+def test_restart_recalls_active_and_inactive_buckets_without_command():
+    loop = AdaptivePI(kp=27)
+    loop.step(0, 19, 19, 12, 100)
+    loop.step(300, 20.8, 20, 12, 100)
+    loop.step(600, 20.8, 20, loop.output, 100)
+    restored = AdaptivePI.from_learned_state(loop.learned_state())
+    assert restored.kp == loop.kp and restored.output is restored.last_time is None
+    restored.step(900, 20.9, 20.9, 90, 100)
+    assert restored.holding == loop.holding
+    assert restored.step(1200, 19, 19, 0, 100) == 12
+
+
+def test_bad_stored_data_is_ignored():
+    assert AdaptivePI.from_learned_state(None) == AdaptivePI()
+    assert AdaptivePI.from_learned_state({"kp": 100}) == AdaptivePI()
+    assert (
+        AdaptivePI.from_learned_state(
+            {"holding": {"bad": 2, "19.2": 1, "19": False, "20": 101}}
+        )
+        == AdaptivePI()
+    )
+
+
+def test_group_uses_one_pi_and_requires_individual_feedback():
+    loop = AdaptivePI()
+
+    def cycle(now, reported, temps=(20.0, 22.0), room=20.0, cap=100):
+        return [
+            loop.group_step(
+                k,
+                now + i,
+                20.0,
+                room,
+                dict(zip("ab", reported, strict=True)),
+                dict(zip("ab", temps, strict=True)),
+                cap,
+            )
+            for i, k in enumerate("ab")
+        ]
+
+    assert cycle(0, (25, 25)) == [27, 23]
+    assert loop.last_time == 0
+    assert cycle(300, (23, 27), room=19.9) == [30, 26]
+    assert loop.holding == 25
+    cycle(600, (30, 26), room=19.9)
+    assert loop.holding > 25
+    assert cycle(900, (30, 26), temps=(None, 21), room=18, cap=40) == [40, 40]
+    loop.interrupt()
+    assert not loop.group_plan
+    assert cycle(1200, (40, 40), room=23) == [0, 0]
+
+
+def test_optional_fast_decay_requires_sustained_confirmed_noncooling_excess():
+    normal = AdaptivePI(fast_warm_decay=False)
+    fast = AdaptivePI()
+    for now in range(0, 2101, 300):
+        for loop in (normal, fast):
+            loop.step(now, 21, 21.5, 80 if now == 0 else loop.output, 100)
+        assert normal.holding == fast.holding
+    for loop in (normal, fast):
+        loop.step(2400, 21, 21.5, loop.output, 100)
+    assert normal.holding - fast.holding == pytest.approx(1 / 3)
+    fast.step(2700, 21, 21.4, fast.output, 100)
+    assert fast.warm_since is None
+    fast.step(3000, 21, 21.4, fast.output, 100)
+    fast.step(3300, 21, 21.4, None, 100)
+    assert fast.warm_since is None
+    fast.interrupt()
+    assert fast.previous_room is None
