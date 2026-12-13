@@ -25,6 +25,8 @@ class AdaptivePI:
     previous_room: float | None = None
     last_rise: float | None = None
     warming: bool = False
+    boost: float = 0.0
+    settled_since: float | None = None
 
     def group_step(
         self,
@@ -115,6 +117,8 @@ class AdaptivePI:
         self.warm_since = self.previous_room = None
         self.last_rise = None
         self.warming = False
+        self.boost = 0.0
+        self.settled_since = None
         self.group_pending.clear()
         self.group_plan.clear()
         self.last_time = self.output = None
@@ -136,14 +140,25 @@ class AdaptivePI:
         side = 1 if error > 0.15 else -1 if error < -0.15 else 0
         if not continuous or not matched:
             self.side = 0
+        if not continuous:
+            self.boost = 0.0
         if self.target is not None and target != self.target:
             self.holding_by_target[round(self.target * 2) / 2] = self.holding
             self.holding = self.holding_by_target.get(round(target * 2) / 2, 0.0)
         if self.target is None:
-            self.holding = self.holding_by_target.get(
-                round(target * 2) / 2, feedback or 0.0
-            )
+            bucket = round(target * 2) / 2
+            self.holding = self.holding_by_target.get(bucket, 0.0)
+            if bucket not in self.holding_by_target and feedback is not None:
+                if side == 1:
+                    self.boost = feedback
+                else:
+                    self.holding = feedback
         self.holding = min(cap, self.holding)
+        self.boost = min(self.boost, cap - self.holding)
+        if not continuous or not matched or side or error < 0:
+            self.settled_since = None
+        elif self.settled_since is None:
+            self.settled_since = now
         rate = 8
         if (
             self.fast_warm_decay
@@ -194,14 +209,29 @@ class AdaptivePI:
                 and feedback < cap
             ):
                 self.kp = min(48.0, self.kp + dt / 3600)
-            raw = self.holding + self.kp * error
-            if (error > 0 and raw < cap) or (error < 0 and raw > 0):
-                self.holding = max(
-                    0.0, min(cap, self.holding + rate * error * dt / 3600)
-                )
+            # Integrate recovery into the live command, never straight into
+            # the setpoint memory. Unwind that extra demand first on excess.
+            raw = self.holding + self.boost + self.kp * error
+            delta = rate * error * dt / 3600
+            if error > 0 and raw < cap:
+                self.boost = min(cap - self.holding, self.boost + delta)
+            elif error < 0:
+                remaining = self.boost + delta
+                self.boost = max(0.0, remaining)
+                if raw > 0 and remaining < 0:
+                    self.holding = max(0.0, self.holding + remaining)
+            # After 30 confirmed minutes at or just below target, move at
+            # most two points/hour without changing the valve command.
+            if self.settled_since is not None and now - self.settled_since > 1800:
+                seconds = min(dt, now - self.settled_since - 1800)
+                confirmed = min(self.boost, 2 * seconds / 3600)
+                self.holding += confirmed
+                self.boost -= confirmed
         if side and (not continuous or dt > 0):
             self.side = side
         self.last_time = now
         self.target = target
-        self.output = round(max(0.0, min(cap, self.holding + self.kp * error)))
+        self.output = round(
+            max(0.0, min(cap, self.holding + self.boost + self.kp * error))
+        )
         return self.output

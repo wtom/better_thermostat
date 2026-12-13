@@ -5,23 +5,18 @@ import pytest
 from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
 
 
-def test_holding_learns_only_after_confirmed_intervals():
+def test_recovery_integrates_only_after_confirmed_intervals():
     loop = AdaptivePI()
     assert loop.step(0, 21, 20, 10, 100) == 42
     loop.step(300, 21, 20, 42, 100)
-    assert loop.holding > 10
-    learned = loop.holding
-    for now, feedback in (
-        (300, loop.output),
-        (600, None),
-        (900, 0),
-        (3600, loop.output),
-    ):
+    assert loop.boost > 10 and loop.holding == 0
+    learned = loop.boost
+    for now, feedback in ((300, loop.output), (600, None), (900, 0)):
         loop.step(now, 21, 20, feedback, 100)
-        assert loop.holding == learned
+        assert loop.boost == learned
     loop.interrupt()
     loop.step(3900, 21, 20, loop.output, 100)
-    assert loop.holding == learned
+    assert loop.holding == loop.boost == 0
 
 
 def test_crossing_reduces_gain_but_setpoint_step_does_not():
@@ -47,12 +42,11 @@ def test_holding_is_recalled_only_for_its_setpoint():
     loop.step(0, 19, 19, 12, 100)
     assert loop.step(300, 20.8, 20.8, 12, 100) == 0
     loop.step(600, 20.8, 20, 0, 100)
-    warm_holding = loop.holding
-    assert 0 < warm_holding < 12
+    assert 0 < loop.boost < 12
     assert loop.step(900, 19, 19, loop.output, 100) == 12
     loop.interrupt()
     loop.step(1200, 20.8, 20.8, None, 100)
-    assert loop.holding == warm_holding
+    assert loop.holding == loop.boost == 0
 
 
 def test_half_degree_buckets_keep_exact_control_target():
@@ -109,7 +103,7 @@ def test_group_uses_one_pi_and_requires_individual_feedback():
     assert cycle(300, (23, 27), room=19.9) == [30, 26]
     assert loop.holding == 25
     cycle(600, (30, 26), room=19.9)
-    assert loop.holding > 25
+    assert loop.holding == 25 and loop.boost > 0
     assert cycle(900, (30, 26), temps=(None, 21), room=18, cap=40) == [40, 40]
     loop.interrupt()
     assert not loop.group_plan
@@ -135,19 +129,19 @@ def test_optional_fast_decay_requires_sustained_confirmed_noncooling_excess():
     assert fast.previous_room is None
 
 
-def test_recovery_slows_only_positive_holding_learning_until_stalled():
+def test_recovery_slows_positive_integration_until_stalled():
     loop = AdaptivePI()
     loop.step(0, 20, 19.2, 14, 100)
     loop.step(600, 20, 19.3, loop.output, 100)
-    assert loop.holding == pytest.approx(14 + 8 * 0.7 / 6)
-    before = loop.holding
+    assert loop.boost == pytest.approx(14 + 8 * 0.7 / 6)
+    before = loop.boost
     for now in (1200, 1800, 2400, 3000):
         loop.step(now, 20, 19.4, loop.output, 100)
-    assert loop.holding == pytest.approx(before + 2 * 0.6 * 4 / 6)
+    assert loop.boost == pytest.approx(before + 2 * 0.6 * 4 / 6)
     assert loop.kp == pytest.approx(32 + 5 / 6)
-    before = loop.holding
+    before = loop.boost
     loop.step(3600, 20, 19.4, loop.output, 100)
-    assert loop.holding == pytest.approx(before + 8 * 0.6 / 6)
+    assert loop.boost == pytest.approx(before + 8 * 0.6 / 6)
 
 
 @pytest.mark.parametrize(
@@ -158,13 +152,47 @@ def test_recovery_does_not_span_disruptions(event):
     loop.step(0, 20, 19.2, 14, 100)
     loop.step(600, 20, 19.3, loop.output, 100)
     loop.step(1200, 20, 19.4, loop.output, 100)
-    before = loop.holding
+    before = loop.boost
     if event == "interrupt":
         loop.interrupt()
+    if event in ("interrupt", "target"):
+        before = 0
     target = 20.1 if event == "target" else 20
     room = {"cooling": 19.3, "excess": 20.2}.get(event, 19.4)
     loop.step(1800, target, room, None if event == "feedback" else loop.output, 100)
     expected = 8 * (target - room) / 6 if event in ("cooling", "excess") else 0
-    assert loop.holding == pytest.approx(before + expected)
+    assert loop.boost == pytest.approx(before + expected)
     loop.step(2400, target, 19.5, loop.output, 100)
-    assert loop.holding == pytest.approx(before + expected + 8 * (target - 19.5) / 6)
+    assert loop.boost == pytest.approx(before + expected + 8 * (target - 19.5) / 6)
+
+
+def test_unfinished_morning_does_not_ratchet_next_days_holding():
+    loop = AdaptivePI(holding_by_target={20.5: 32, 20: 8})
+    loop.step(0, 20.6, 19.1, 0, 100)
+    for now in range(300, 10801, 300):
+        loop.step(now, 20.6, 19.1 + now / 9000, loop.output, 100)
+    assert loop.boost > 0 and loop.output > 32
+    assert loop.holding == 32
+    restored = AdaptivePI.from_learned_state(loop.learned_state())
+    assert restored.step(0, 20.6, 20.6, 95, 100) == 32
+    assert loop.step(11100, 20, 20, loop.output, 100) == 8
+    loop.step(11400, 19, 20, 8, 100)
+    assert loop.step(11700, 20.6, 20.6, 0, 100) == 32
+
+
+def test_only_confirmed_settling_converts_boost_without_a_valve_jump():
+    loop = AdaptivePI(holding_by_target={20: 14})
+    loop.step(0, 20, 19, 0, 100)
+    loop.step(900, 20, 19, loop.output, 100)
+    assert loop.boost == 2
+    for now in (1200, 2100, 2400, 2700, 3600, 4500):
+        assert loop.step(now, 20, 20, None if now == 2400 else loop.output, 100) == 16
+        assert loop.holding == 14
+    assert loop.step(5400, 20, 20, 16, 100) == 16
+    assert loop.holding == 14.5 and loop.boost == 1.5
+    loop.step(6300, 20, 20.5, 16, 100)
+    assert loop.holding == 14.5 and loop.boost == 0.5
+    loop.step(7200, 20, 20.5, loop.output, 100)
+    assert loop.holding == 14.5 and loop.boost == 0
+    loop.step(8100, 20, 20.25, loop.output, 100)
+    assert loop.holding == 14
