@@ -133,3 +133,38 @@ def test_optional_fast_decay_requires_sustained_confirmed_noncooling_excess():
     assert fast.warm_since is None
     fast.interrupt()
     assert fast.previous_room is None
+
+
+def test_recovery_slows_only_positive_holding_learning_until_stalled():
+    loop = AdaptivePI()
+    loop.step(0, 20, 19.2, 14, 100)
+    loop.step(600, 20, 19.3, loop.output, 100)
+    assert loop.holding == pytest.approx(14 + 8 * 0.7 / 6)
+    before = loop.holding
+    for now in (1200, 1800, 2400, 3000):
+        loop.step(now, 20, 19.4, loop.output, 100)
+    assert loop.holding == pytest.approx(before + 2 * 0.6 * 4 / 6)
+    assert loop.kp == pytest.approx(32 + 5 / 6)
+    before = loop.holding
+    loop.step(3600, 20, 19.4, loop.output, 100)
+    assert loop.holding == pytest.approx(before + 8 * 0.6 / 6)
+
+
+@pytest.mark.parametrize(
+    "event", ["cooling", "excess", "feedback", "interrupt", "target"]
+)
+def test_recovery_does_not_span_disruptions(event):
+    loop = AdaptivePI()
+    loop.step(0, 20, 19.2, 14, 100)
+    loop.step(600, 20, 19.3, loop.output, 100)
+    loop.step(1200, 20, 19.4, loop.output, 100)
+    before = loop.holding
+    if event == "interrupt":
+        loop.interrupt()
+    target = 20.1 if event == "target" else 20
+    room = {"cooling": 19.3, "excess": 20.2}.get(event, 19.4)
+    loop.step(1800, target, room, None if event == "feedback" else loop.output, 100)
+    expected = 8 * (target - room) / 6 if event in ("cooling", "excess") else 0
+    assert loop.holding == pytest.approx(before + expected)
+    loop.step(2400, target, 19.5, loop.output, 100)
+    assert loop.holding == pytest.approx(before + expected + 8 * (target - 19.5) / 6)

@@ -23,6 +23,8 @@ class AdaptivePI:
     fast_warm_decay: bool = True
     warm_since: float | None = None
     previous_room: float | None = None
+    last_rise: float | None = None
+    warming: bool = False
 
     def group_step(
         self,
@@ -111,6 +113,8 @@ class AdaptivePI:
     def interrupt(self) -> None:
         """Do not attribute interrupted intervals to the last command."""
         self.warm_since = self.previous_room = None
+        self.last_rise = None
+        self.warming = False
         self.group_pending.clear()
         self.group_plan.clear()
         self.last_time = self.output = None
@@ -157,6 +161,26 @@ class AdaptivePI:
                 rate = 16
         else:
             self.warm_since = None
+        # Two rises within 30 min distinguish recovery from a single sensor
+        # step. Keep the reduced rate across plateaus between readings.
+        if (
+            not continuous
+            or not matched
+            or error <= 0
+            or self.previous_room is None
+            or room < self.previous_room
+        ):
+            self.last_rise = None
+            self.warming = False
+        elif dt > 0:
+            if self.last_rise is not None and now - self.last_rise > 1800:
+                self.last_rise = None
+                self.warming = False
+            if room > self.previous_room:
+                self.warming = self.last_rise is not None
+                self.last_rise = now
+            if self.warming:
+                rate = 2
         self.previous_room = room
         if continuous and matched and dt > 0:
             # Back off sensitivity after crossing the target by a real margin;
