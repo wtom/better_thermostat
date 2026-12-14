@@ -2,7 +2,13 @@
 
 import pytest
 
+from custom_components.better_thermostat.calibration import _compute_adaptive_pi_balance
 from custom_components.better_thermostat.utils.calibration.adaptive_pi import AdaptivePI
+from custom_components.better_thermostat.utils.const import (
+    CalibrationMode,
+    CalibrationOutput,
+)
+from tests.factories import make_bt
 
 
 def test_recovery_integrates_only_after_confirmed_intervals():
@@ -196,3 +202,58 @@ def test_only_confirmed_settling_converts_boost_without_a_valve_jump():
     assert loop.holding == 14.5 and loop.boost == 0
     loop.step(8100, 20, 20.25, loop.output, 100)
     assert loop.holding == 14
+
+
+@pytest.mark.parametrize("openings", [(11,), (4, 8), (0, 17)])
+async def test_dhw_holds_each_valve_above_target_and_pauses_learning(hass, openings):
+    """A pump dropout or diversion must not close warm rooms or latch a bump."""
+    ids = tuple(f"climate.trv_{i}" for i in range(len(openings)))
+    bt = make_bt(trv_ids=ids, room_temperature=20.1, heat_target_temperature=20.0)
+    bt.hass = hass
+    bt.contact_open = False
+    bt.mpc_v2_dhw_sensor_entity_id = "sensor.pump"
+    for eid, opening in zip(ids, openings, strict=True):
+        trv = bt.real_trvs[eid]
+        trv.advanced = {
+            "calibration_mode": CalibrationMode.ADAPTIVE_PI,
+            "calibration": CalibrationOutput.DIRECT_VALVE_BASED,
+        }
+        trv.valve_position_entity = "number." + eid.split(".")[1]
+        trv.valve_position_writable = True
+        trv.last_valve_percent = opening
+        trv.valve_position = opening + 10
+        hass.states.async_set(trv.valve_position_entity, str(opening + 10))
+
+    loop = AdaptivePI(holding=20, target=20, last_time=0)
+    bt.real_trvs[ids[0]].adaptive_pi = loop
+    for status in ("unknown", "1.0", "unavailable"):
+        hass.states.async_set("sensor.pump", status)
+        for eid, opening in zip(ids, openings, strict=True):
+            assert _compute_adaptive_pi_balance(bt, eid) == (opening, True)
+        assert loop.last_time is None
+        assert loop.holding == 20
+    bt.contact_open = True
+    assert _compute_adaptive_pi_balance(bt, ids[0]) == (None, False)
+    bt.contact_open = False
+    hass.states.async_set("sensor.pump", "0.0")
+    assert _compute_adaptive_pi_balance(bt, ids[0]) == (17, True)
+    assert loop.last_time is not None
+
+
+@pytest.mark.parametrize(
+    "reading, expected", [("11", (11, True)), ("unknown", (None, False))]
+)
+async def test_dhw_startup_without_a_previous_command(hass, reading, expected):
+    """Missing feedback is not a request to close."""
+    eid = "climate.trv"
+    bt = make_bt(trv_ids=(eid,), room_temperature=20.1, heat_target_temperature=20.0)
+    bt.hass = hass
+    bt.contact_open = False
+    bt.mpc_v2_dhw_sensor_entity_id = "sensor.pump"
+    hass.states.async_set("sensor.pump", "1")
+    trv = bt.real_trvs[eid]
+    trv.advanced = {"calibration": CalibrationOutput.DIRECT_VALVE_BASED}
+    trv.valve_position_entity = "number.valve"
+    trv.valve_position_writable = True
+    hass.states.async_set("number.valve", reading)
+    assert _compute_adaptive_pi_balance(bt, eid) == expected

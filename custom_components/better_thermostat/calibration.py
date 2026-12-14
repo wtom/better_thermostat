@@ -1270,7 +1270,17 @@ def _compute_adaptive_pi_balance(
         return None, False
     cap = _get_trv_max_opening(self, entity_id)
     feedback = _pi_feedback(self, trv)
-    if not _mpc_v2_heating_flow_available(self) or (
+    if not _mpc_v2_heating_flow_available(self):
+        # Hold each head's accepted target, not a transient Sonoff bump.
+        loop.interrupt()
+        held = trv.last_valve_percent
+        if held is None:
+            held = feedback
+        if held is None:
+            return None, False
+        percent = min(math.floor(cap), round(held))
+        reason = "heat_unavailable"
+    elif (
         self.mpc_v2_supply_sensor_entity_id is not None
         and _get_mpc_v2_supply_temperature(self) is None
     ):
