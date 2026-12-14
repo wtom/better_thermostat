@@ -46,6 +46,7 @@ _ALGORITHMS_WITH_SENSORS: frozenset[CalibrationMode] = frozenset(
         CalibrationMode.MPC_CALIBRATION,
         CalibrationMode.MPC_V2_CALIBRATION,
         CalibrationMode.PID_CALIBRATION,
+        CalibrationMode.ADAPTIVE_PI,
     }
 )
 _ENTITY_CLEANUP_CALLBACKS: dict[str, Callable[[object], None]] = {}
@@ -191,6 +192,15 @@ async def _setup_algorithm_sensors(
             "Better Thermostat %s: Created MPC v2 diagnostic sensors for entry %s",
             bt_climate.device_name,
             entry_id,
+        )
+
+    if CalibrationMode.ADAPTIVE_PI in current_algorithms:
+        algorithm_sensors.extend(
+            _track_algorithm_sensors(
+                entry_id,
+                CalibrationMode.ADAPTIVE_PI,
+                [AdaptivePiKpSensor(bt_climate), AdaptivePiHoldingSensor(bt_climate)],
+            )
         )
 
     # Setup PID sensors
@@ -929,6 +939,40 @@ class BetterThermostatHeatLossSensor(_BtSimpleAttributeSensor):
     @override
     def _climate_value(self) -> float | None:
         return self._bt_climate.heat_loss_rate
+
+
+class AdaptivePiKpSensor(_BtSimpleAttributeSensor):
+    """Proportional gain of the single room controller."""
+
+    _attr_translation_key = _unique_id_suffix = "adaptive_pi_kp"
+    _attr_native_unit_of_measurement = "%/K"
+    _rounding = 3
+
+    @override
+    def _climate_value(self) -> float | None:
+        trvs = self._bt_climate.real_trvs
+        loop = trvs[min(trvs)].adaptive_pi if trvs else None
+        return loop.kp if loop is not None else None
+
+
+class AdaptivePiHoldingSensor(_BtSimpleAttributeSensor):
+    """Learned baseline for the current target bucket, not valve feedback."""
+
+    _attr_translation_key = _unique_id_suffix = "adaptive_pi_holding"
+    _attr_native_unit_of_measurement = "%"
+    _rounding = 2
+
+    @override
+    def _climate_value(self) -> float | None:
+        trvs = self._bt_climate.real_trvs
+        loop = trvs[min(trvs)].adaptive_pi if trvs else None
+        target = self._bt_climate.heat_target_temperature
+        if loop is None or target is None or not math.isfinite(target):
+            return None
+        bucket = round(target * 2) / 2
+        if loop.target is not None and round(loop.target * 2) / 2 == bucket:
+            return loop.holding
+        return loop.holding_by_target.get(bucket)
 
 
 class BetterThermostatVirtualTempSensor(_BtMpcSensorBase):

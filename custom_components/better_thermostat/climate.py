@@ -130,6 +130,7 @@ from .model_fixes.types import ExternalTemperatureQuirk
 from .switch import restored_child_lock
 from .trv import Trv
 from .utils.advanced_flags import advanced_flag
+from .utils.calibration.adaptive_pi import AdaptivePI
 from .utils.calibration.pid import (
     PIDParams,
     format_bucket,
@@ -1361,6 +1362,22 @@ class BetterThermostat(ClimateEntity, RestoresLastAvailableState):
         self._spawn_owned(coro_fn(now), name=f"{name}_{self.device_name}")
 
     @override
+    def _extra_restore_data(self) -> dict[str, object]:
+        data = super()._extra_restore_data()
+        learned = self._adaptive_pi_parameters()
+        if learned:
+            data["adaptive_pi"] = learned
+        return data
+
+    def _adaptive_pi_parameters(self) -> dict[str, dict[str, object]]:
+        """Snapshot per-radiator PI parameters for restore and diagnostics."""
+        return {
+            entity_id: trv.adaptive_pi.learned_state()
+            for entity_id, trv in self.real_trvs.items()
+            if trv.adaptive_pi is not None
+        }
+
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added.
 
@@ -1399,6 +1416,8 @@ class BetterThermostat(ClimateEntity, RestoresLastAvailableState):
         # so the saved state is read now and not in the startup, which waits
         # until Home Assistant has started.
         self._saved_state = await self.async_get_last_available_state()
+        extra = await self.async_get_last_extra_data()
+        learned = extra.as_dict().get("adaptive_pi") if extra else None
 
         self._control_task = self.hass.async_create_background_task(
             control_queue(self), name=f"bt_control_queue_{self.device_name}"
@@ -1477,6 +1496,10 @@ class BetterThermostat(ClimateEntity, RestoresLastAvailableState):
                 # with.
                 advanced=_advanced.copy(),
             )
+            if isinstance(learned, dict) and trv["trv"] in learned:
+                self.real_trvs[trv["trv"]].adaptive_pi = AdaptivePI.from_learned_state(
+                    learned[trv["trv"]]
+                )
             # The child lock the startup sends the TRV is the one its switch
             # restores to, so the device is not set to the option first.
             child_lock = restored_child_lock(
@@ -3279,6 +3302,7 @@ class BetterThermostat(ClimateEntity, RestoresLastAvailableState):
                     CalibrationMode.DEFAULT,
                     CalibrationMode.MPC_CALIBRATION,
                     CalibrationMode.MPC_V2_CALIBRATION,
+                    CalibrationMode.ADAPTIVE_PI,
                     CalibrationMode.SLOW_CALIBRATION,
                     CalibrationMode.TPI_CALIBRATION,
                     CalibrationMode.PID_CALIBRATION,
@@ -4115,6 +4139,8 @@ class BetterThermostat(ClimateEntity, RestoresLastAvailableState):
             if name in dev_specific:
                 dev_specific[deprecated_name] = dev_specific[name]
 
+        if learned := self._adaptive_pi_parameters():
+            dev_specific["adaptive_pi"] = learned
         return dev_specific
 
     @property

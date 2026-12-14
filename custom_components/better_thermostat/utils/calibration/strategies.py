@@ -297,9 +297,15 @@ def build_strategy_registry(
     compute_tpi_balance: ComputeBalance,
     compute_pid_balance: ComputeBalance,
     compute_slow_balance: ComputeBalance,
+    compute_adaptive_pi_balance: ComputeBalance,
 ) -> dict[CalibrationMode, BalanceStrategy]:
     """Build the mode-to-strategy registry from the balance callables."""
     return {
+        CalibrationMode.ADAPTIVE_PI: BalanceStrategy(
+            mode=CalibrationMode.ADAPTIVE_PI,
+            compute=compute_adaptive_pi_balance,
+            percent_of=_percent_of_pid,
+        ),
         CalibrationMode.SLOW_CALIBRATION: BalanceStrategy(
             mode=CalibrationMode.SLOW_CALIBRATION,
             compute=compute_slow_balance,

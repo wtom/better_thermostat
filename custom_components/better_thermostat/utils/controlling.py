@@ -474,6 +474,7 @@ def _get_valve_control(
     ):
         source_map: dict[CalibrationMode, str] = {
             CalibrationMode.MPC_CALIBRATION: "mpc_calibration",
+            CalibrationMode.ADAPTIVE_PI: "adaptive_pi",
             CalibrationMode.SLOW_CALIBRATION: "slow_calibration",
             CalibrationMode.MPC_V2_CALIBRATION: "mpc_v2_calibration",
             CalibrationMode.TPI_CALIBRATION: "tpi_calibration",

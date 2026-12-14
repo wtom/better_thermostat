@@ -62,6 +62,12 @@ These sensors show the internal values of a calibration algorithm. They exist on
 
 On new installations these sensors start disabled. Enable the ones you want to watch on the device page: open the sensor and turn on **Enabled** in its settings. Installations that had them before keep them enabled, and a sensor you enabled stays enabled when you switch the calibration mode away and back again.
 
+### Adaptive PI
+
+**Adaptive PI · Kp** shows the proportional gain in valve percentage points per kelvin of room temperature error.
+
+**Adaptive PI · Holding opening** shows the stored baseline opening for the current target (grouped in half-degree steps), not the live valve command. Extra opening during warm-up is temporary. After 30 minutes of confirmed operation at or up to 0.15 K below target, the controller transfers at most two percentage points per hour into the baseline. Changing the target or restarting discards any unconfirmed extra opening.
+
 ### MPC Predictive
 
 | Sensor | Unit | What it shows |
